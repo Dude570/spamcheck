@@ -35,7 +35,7 @@ class BannerTests(unittest.TestCase):
         for line in lines:
             self.assertLess(len(line), 60, line)
         self.assertIn("by Dude570", text)
-        self.assertIn("v1.0", text)
+        self.assertIn("v1.0.1", text)
         self.assertTrue(ui.banner_width_ok())
 
     def test_banner_is_cyan_and_yellow_on_a_tty(self):

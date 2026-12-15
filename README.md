@@ -7,7 +7,7 @@
  ___/ / ____/ ___ |/ /  / / /___/ __  / /___/ /___/ /| |
 /____/_/   /_/  |_/_/  /_/\____/_/ /_/_____/\____/_/ |_|
                         by Dude570
-                           v1.0
+                           v1.0.1
 ```
 
 SpamCheck is a local-first command-line tool for checking phone numbers
@@ -141,9 +141,9 @@ spamcheck --import friend-spam-list.csv
 
 | Status | Color | Meaning |
 | --- | --- | --- |
-| `REPORTED` | Red | The number is in your own spam list |
-| `SEEN BEFORE` | Yellow | The number is only in imported FTC data |
-| `NO REPORTS` | Green | No match in either local source |
+| `REPORTED` | Red | The number has at least one FTC complaint |
+| `SEEN BEFORE` | Yellow | The number is only in your own spam list |
+| `NO REPORTS` | Green | No FTC complaints and not in your list |
 
 `NO REPORTS` is not proof that a number is safe. It only means the
 number is absent from the local files you have imported. Caller ID can

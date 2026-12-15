@@ -108,7 +108,7 @@ class SearchAndSaveTests(CliTestCase):
 
         code, out, _ = self._run(["--search", "+1 202 555 0123"])
         self.assertEqual(code, 0)
-        self.assertIn("Status: SEEN BEFORE", out)
+        self.assertIn("Status: REPORTED", out)
         self.assertIn("Your list: not saved", out)
         self.assertIn("FTC complaints: 2", out)
         self.assertIn("Robocall reports: 1", out)
@@ -145,6 +145,33 @@ class SearchAndSaveTests(CliTestCase):
         self.assertIn("2 saves", out)
         self.assertIn("car warranty (1), fake bank (1)", out)
         self.assertIn("Note: Second call", out)
+
+    def test_status_reported_only_with_ftc_complaints(self):
+        append_event("+1 202 555 0123", tag="other")
+        ftc_file = self._write_ftc_file()
+        self._run(["--import-ftc", str(ftc_file)])
+
+        code, out, _ = self._run(["--search", "+1 202 555 0123"])
+        self.assertEqual(code, 0)
+        self.assertIn("Status: REPORTED", out)
+        self.assertIn("FTC complaints: 2", out)
+
+    def test_status_seen_before_when_only_on_own_list(self):
+        append_event("+1 202 555 0123", tag="other")
+
+        code, out, _ = self._run(["--search", "+1 202 555 0123"])
+        self.assertEqual(code, 0)
+        self.assertIn("Status: SEEN BEFORE", out)
+        self.assertNotIn("Status: REPORTED", out)
+        self.assertIn("Your list: 1 save", out)
+        self.assertIn("FTC complaints: 0 (no imported report)", out)
+
+    def test_status_no_reports_when_on_neither(self):
+        code, out, _ = self._run(["--search", "+1 202 555 0123"])
+        self.assertEqual(code, 0)
+        self.assertIn("Status: NO REPORTS", out)
+        self.assertIn("Your list: not saved", out)
+        self.assertIn("FTC complaints: 0 (no imported report)", out)
 
     def test_interactive_retries_invalid_number(self):
         code, out, err = self._run(

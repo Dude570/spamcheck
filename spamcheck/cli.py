@@ -170,9 +170,9 @@ def cmd_search(raw_number: str) -> int:
     local = load_summaries().get(info.e164)
     ftc = lookup_ftc_parsed(number)
 
-    if local is not None:
+    if ftc is not None and ftc.complaints > 0:
         status = "REPORTED"
-    elif ftc is not None:
+    elif local is not None:
         status = "SEEN BEFORE"
     else:
         status = "NO REPORTS"
