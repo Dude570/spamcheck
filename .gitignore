@@ -1,0 +1,15 @@
+# Local user data - never commit these.
+/my-spam-list.csv
+/ftc.db
+/ftc.db-*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
