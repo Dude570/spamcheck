@@ -13,7 +13,13 @@ from .ftc import (
     import_ftc_csv,
     lookup_ftc_parsed,
 )
-from .phone import PhoneError, describe_phone, parse_phone
+from .phone import (
+    PhoneError,
+    describe_phone,
+    format_timezones,
+    parse_phone,
+)
+from .security import clean_text
 from .spam_store import (
     TAGS,
     SpamListError,
@@ -48,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
             '  spamcheck "+1 202 555 0123"\n'
             "  spamcheck -l\n"
             '  spamcheck --search "+1 202 555 0123"\n'
+            '  spamcheck --info "+1 202 555 0123"\n'
             "  spamcheck --import-ftc DNC_FILE.csv\n"
             "  spamcheck --export shared-spam.csv\n"
             "  spamcheck --import shared-spam.csv\n"
@@ -73,6 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--search",
         metavar="NUMBER",
         help="Check your list and FTC data together",
+    )
+    actions.add_argument(
+        "--info",
+        metavar="NUMBER",
+        help="Show carrier, area, and timezone info",
     )
     actions.add_argument(
         "--import-ftc",
@@ -112,7 +124,7 @@ def _format_tags(summary: SpamSummary) -> str:
 
 
 def _error(message: str) -> None:
-    ui.emit(f"Error: {message}", stream=sys.stderr, color="red")
+    ui.emit(f"Error: {clean_text(message)}", stream=sys.stderr, color="red")
 
 
 def _read_input(prompt: str) -> Optional[str]:
@@ -180,6 +192,7 @@ def cmd_search(raw_number: str) -> int:
     ui.emit(ui.style("SEARCH", "cyan"))
     ui.field("Number", info.international)
     ui.field("Country", f"{info.country} ({info.region})")
+    ui.field("Area", info.area)
     ui.field("Type", info.number_type)
     ui.emit("")
     ui.emit(f"Status: {ui.status_text(status)}")
@@ -208,6 +221,40 @@ def cmd_search(raw_number: str) -> int:
     ui.print_caller_id_warning()
     ui.emit("")
     ui.print_report_links()
+    return 0
+
+
+def cmd_info(raw_number: str) -> int:
+    number = parse_phone(raw_number)
+    info = describe_phone(number)
+
+    ui.emit(ui.style("NUMBER INFO", "cyan"))
+    ui.field("Number", info.international)
+    ui.field("National", info.national)
+    ui.field("E.164", info.e164)
+    ui.field("Country", f"{info.country} ({info.region})")
+    ui.field("Area", info.area)
+    ui.field("Type", info.number_type)
+    ui.field("VoIP", "yes" if info.is_voip else "no")
+    ui.field("Original carrier", info.carrier)
+    ui.field("Timezones", format_timezones(info.timezones))
+
+    local = load_summaries().get(info.e164)
+    if local is not None:
+        ui.field(
+            "Your list",
+            f"{local.count} {_plural(local.count, 'save')}",
+        )
+    else:
+        ui.field("Your list", "not saved")
+
+    ui.emit("")
+    ui.print_metadata_note()
+    ui.wrapped(
+        "Carrier data is the original assignment and may be stale after "
+        "porting.",
+        color="dim",
+    )
     return 0
 
 
@@ -322,8 +369,11 @@ def cmd_interactive(number_arg: Optional[str] = None) -> int:
     ui.emit(ui.style("PHONE CHECK", "cyan"))
     ui.field("Number", info.international)
     ui.field("Country", f"{info.country} ({info.region})")
+    ui.field("Area", info.area)
     ui.field("Type", info.number_type)
+    ui.field("VoIP", "yes" if info.is_voip else "no")
     ui.field("Original carrier", info.carrier)
+    ui.field("Timezones", format_timezones(info.timezones))
     if local is not None:
         ui.field(
             "Your list",
@@ -391,6 +441,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         [
             args.list,
             args.search,
+            args.info,
             args.import_ftc,
             args.export,
             args.import_file,
@@ -403,6 +454,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return cmd_list()
         if args.search:
             return cmd_search(args.search)
+        if args.info:
+            return cmd_info(args.info)
         if args.import_ftc:
             return cmd_import_ftc(args.import_ftc)
         if args.export:

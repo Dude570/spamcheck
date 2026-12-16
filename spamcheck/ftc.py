@@ -11,6 +11,13 @@ from typing import Iterable, Optional
 
 from .paths import ftc_db_path
 from .phone import PhoneError, e164_of, is_truthy, parse_phone
+from .security import (
+    MAX_CSV_BYTES,
+    MAX_CSV_ROWS,
+    clean_text,
+    ensure_private_dir,
+    ensure_private_file,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ftc_numbers (
@@ -60,8 +67,9 @@ class FtcImportSummary:
 
 def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     path = Path(db_path) if db_path is not None else ftc_db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(path.parent)
     connection = sqlite3.connect(str(path), timeout=10)
+    ensure_private_file(path)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA busy_timeout = 5000")
     connection.executescript(SCHEMA)
@@ -76,14 +84,14 @@ def _find_column(fieldnames: Iterable[str], needle: str) -> Optional[str]:
 
 
 def _clean_phone(value: object) -> str:
-    text = str(value or "").strip()
+    text = clean_text(value)
     if text.endswith(".0") and text[:-2].isdigit():
         text = text[:-2]
     return text
 
 
 def _clean_subject(value: object) -> str:
-    return " ".join(str(value or "").split())[:200]
+    return clean_text(value, 200)
 
 
 def import_ftc_csv(
@@ -92,6 +100,18 @@ def import_ftc_csv(
     source_path = Path(source).expanduser()
     if not source_path.exists():
         raise FtcImportError(f"File not found: {source_path}")
+    if not source_path.is_file():
+        raise FtcImportError(f"Not a regular file: {source_path}")
+
+    try:
+        size = source_path.stat().st_size
+    except OSError as exc:
+        raise FtcImportError(f"Could not read {source_path}: {exc}") from exc
+    if size > MAX_CSV_BYTES:
+        raise FtcImportError(
+            f"{source_path} is larger than "
+            f"{MAX_CSV_BYTES // (1024 * 1024)} MB. Refusing to read it."
+        )
 
     complaints: Counter = Counter()
     robocalls: Counter = Counter()
@@ -105,49 +125,61 @@ def import_ftc_csv(
         raise FtcImportError(f"Could not read {source_path}: {exc}") from exc
 
     with handle:
-        sample = handle.read(8192)
-        handle.seek(0)
         try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-        except csv.Error:
-            dialect = csv.excel
-
-        reader = csv.DictReader(handle, dialect=dialect)
-        fieldnames = reader.fieldnames or []
-        if not fieldnames:
-            raise FtcImportError(f"{source_path} has no CSV header row.")
-
-        phone_key = _find_column(fieldnames, "phone")
-        if phone_key is None:
-            raise FtcImportError(
-                "No phone column found. Headers seen: "
-                + ", ".join(str(name) for name in fieldnames)
-            )
-
-        subject_key = _find_column(fieldnames, "subject")
-        robocall_key = _find_column(fieldnames, "robocall")
-
-        for row in reader:
-            rows += 1
-            raw_phone = _clean_phone(row.get(phone_key))
-            if not raw_phone:
-                continue
+            sample = handle.read(8192)
+            handle.seek(0)
             try:
-                number = parse_phone(raw_phone)
-            except PhoneError:
-                continue
+                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+            except csv.Error:
+                dialect = csv.excel
 
-            e164 = e164_of(number)
-            imported += 1
-            complaints[e164] += 1
+            reader = csv.DictReader(handle, dialect=dialect)
+            fieldnames = reader.fieldnames or []
+            if not fieldnames:
+                raise FtcImportError(f"{source_path} has no CSV header row.")
 
-            if robocall_key is not None and is_truthy(row.get(robocall_key)):
-                robocalls[e164] += 1
+            phone_key = _find_column(fieldnames, "phone")
+            if phone_key is None:
+                raise FtcImportError(
+                    "No phone column found. Headers seen: "
+                    + ", ".join(clean_text(name) for name in fieldnames)
+                )
 
-            if subject_key is not None:
-                subject = _clean_subject(row.get(subject_key))
-                if subject:
-                    subjects[(e164, subject)] += 1
+            subject_key = _find_column(fieldnames, "subject")
+            robocall_key = _find_column(fieldnames, "robocall")
+
+            for row in reader:
+                rows += 1
+                if rows > MAX_CSV_ROWS:
+                    raise FtcImportError(
+                        f"{source_path} has more than "
+                        f"{MAX_CSV_ROWS:,} rows. Refusing to read it."
+                    )
+                raw_phone = _clean_phone(row.get(phone_key))
+                if not raw_phone:
+                    continue
+                try:
+                    number = parse_phone(raw_phone)
+                except PhoneError:
+                    continue
+
+                e164 = e164_of(number)
+                imported += 1
+                complaints[e164] += 1
+
+                if robocall_key is not None and is_truthy(
+                    row.get(robocall_key)
+                ):
+                    robocalls[e164] += 1
+
+                if subject_key is not None:
+                    subject = _clean_subject(row.get(subject_key))
+                    if subject:
+                        subjects[(e164, subject)] += 1
+        except (csv.Error, UnicodeDecodeError) as exc:
+            raise FtcImportError(
+                f"Could not parse {source_path}: {exc}"
+            ) from exc
 
     try:
         connection = _connect(db_path)
@@ -270,11 +302,15 @@ def lookup_ftc(
             (e164,),
         ).fetchone()
 
+        top_subject = None
+        if subject_row is not None:
+            top_subject = _clean_subject(subject_row["subject"]) or None
+
         return FtcRecord(
             number=e164,
             complaints=int(row["complaints"]),
             robocalls=int(row["robocalls"]),
-            top_subject=subject_row["subject"] if subject_row else None,
+            top_subject=top_subject,
         )
     except sqlite3.Error as exc:
         raise FtcImportError(f"Could not read FTC database: {exc}") from exc

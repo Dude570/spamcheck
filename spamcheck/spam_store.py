@@ -13,6 +13,15 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from .paths import spam_csv_path
 from .phone import PhoneError, describe_phone, parse_phone
+from .security import (
+    MAX_CSV_BYTES,
+    MAX_CSV_ROWS,
+    clean_text,
+    ensure_private_dir,
+    ensure_private_file,
+    escape_csv_cell,
+    unescape_csv_cell,
+)
 
 CSV_FIELDS = ["number", "tag", "note", "timestamp"]
 
@@ -110,8 +119,7 @@ def normalize_tag(value: Optional[str]) -> str:
 
 
 def clean_note(value: Optional[str]) -> str:
-    text = " ".join(str(value or "").split())
-    return text[:MAX_NOTE]
+    return clean_text(value, MAX_NOTE)
 
 
 def _find_number_column(fieldnames: Iterable[str]) -> Optional[str]:
@@ -125,23 +133,50 @@ def _find_number_column(fieldnames: Iterable[str]) -> Optional[str]:
     return None
 
 
-def _read_rows(path: Path):
+def _read_rows(path: Path, max_bytes: Optional[int] = None):
+    if not path.exists():
+        raise SpamListError(f"File not found: {path}")
+    if not path.is_file():
+        raise SpamListError(f"Not a regular file: {path}")
+
+    if max_bytes is not None:
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            raise SpamListError(f"Could not read {path}: {exc}") from exc
+        if size > max_bytes:
+            raise SpamListError(
+                f"{path} is larger than {max_bytes // (1024 * 1024)} MB. "
+                "Refusing to read it."
+            )
+
     try:
         handle = path.open("r", encoding="utf-8-sig", newline="")
     except OSError as exc:
         raise SpamListError(f"Could not read {path}: {exc}") from exc
 
     with handle:
-        reader = csv.DictReader(handle)
-        fieldnames = reader.fieldnames or []
-        if not fieldnames:
-            raise SpamListError(f"{path} has no CSV header row.")
-        rows = list(reader)
+        try:
+            reader = csv.DictReader(handle)
+            fieldnames = reader.fieldnames or []
+            if not fieldnames:
+                raise SpamListError(f"{path} has no CSV header row.")
+
+            rows = []
+            for index, row in enumerate(reader, start=1):
+                if index > MAX_CSV_ROWS:
+                    raise SpamListError(
+                        f"{path} has more than {MAX_CSV_ROWS:,} rows. "
+                        "Refusing to read it."
+                    )
+                rows.append(row)
+        except (csv.Error, UnicodeDecodeError) as exc:
+            raise SpamListError(f"Could not parse {path}: {exc}") from exc
     return fieldnames, rows
 
 
 def _ensure_csv(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(path.parent)
     created = not path.exists()
 
     if created or path.stat().st_size == 0:
@@ -151,10 +186,7 @@ def _ensure_csv(path: Path) -> None:
                 writer.writerow(CSV_FIELDS)
         except OSError as exc:
             raise SpamListError(f"Could not create {path}: {exc}") from exc
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        ensure_private_file(path)
         return
 
     try:
@@ -162,12 +194,16 @@ def _ensure_csv(path: Path) -> None:
             header = next(csv.reader(handle), [])
     except OSError as exc:
         raise SpamListError(f"Could not read {path}: {exc}") from exc
+    except (csv.Error, UnicodeDecodeError) as exc:
+        raise SpamListError(f"Could not parse {path}: {exc}") from exc
 
     if header[: len(CSV_FIELDS)] != CSV_FIELDS:
         raise SpamListError(
             f"Unexpected CSV header in {path}. Expected: "
             + ",".join(CSV_FIELDS)
         )
+
+    ensure_private_file(path)
 
 
 def _append_events(events: Iterable[SpamEvent], path: Path) -> None:
@@ -177,7 +213,12 @@ def _append_events(events: Iterable[SpamEvent], path: Path) -> None:
             writer = csv.writer(handle, lineterminator="\n")
             for event in events:
                 writer.writerow(
-                    [event.number, event.tag, event.note, event.timestamp]
+                    [
+                        event.number,
+                        event.tag,
+                        escape_csv_cell(event.note),
+                        event.timestamp,
+                    ]
                 )
     except OSError as exc:
         raise SpamListError(f"Could not write {path}: {exc}") from exc
@@ -229,7 +270,9 @@ def read_events(path: Optional[Path] = None) -> List[SpamEvent]:
             SpamEvent(
                 number=number,
                 tag=normalize_tag(row.get(tag_key) if tag_key else None),
-                note=clean_note(row.get(note_key) if note_key else None),
+                note=clean_note(
+                    unescape_csv_cell(row.get(note_key) if note_key else None)
+                ),
                 timestamp=timestamp,
             )
         )
@@ -303,7 +346,7 @@ def import_shared_csv(
     if source_path.resolve() == target_path.resolve():
         raise SpamListError("Source and destination are the same file.")
 
-    fieldnames, rows = _read_rows(source_path)
+    fieldnames, rows = _read_rows(source_path, max_bytes=MAX_CSV_BYTES)
     number_key = _find_number_column(fieldnames)
     if number_key is None:
         raise SpamListError(
@@ -354,7 +397,9 @@ def import_shared_csv(
             tag_fallbacks += 1
         tag = matched_tag or "other"
 
-        note = clean_note(row.get(note_key) if note_key else None)
+        note = clean_note(
+            unescape_csv_cell(row.get(note_key) if note_key else None)
+        )
         timestamp, fallback = _coerce_timestamp(
             row.get(timestamp_key) if timestamp_key else None
         )
@@ -418,15 +463,17 @@ def export_shared_csv(
         writer.writerow(CSV_FIELDS)
         for event in events:
             writer.writerow(
-                [event.number, event.tag, event.note, event.timestamp]
+                [
+                    event.number,
+                    event.tag,
+                    escape_csv_cell(event.note),
+                    event.timestamp,
+                ]
             )
         handle.close()
         handle = None
         os.replace(temp_name, dest_path)
-        try:
-            os.chmod(dest_path, 0o600)
-        except OSError:
-            pass
+        ensure_private_file(dest_path)
     except OSError as exc:
         raise SpamListError(f"Could not export to {dest_path}: {exc}") from exc
     finally:

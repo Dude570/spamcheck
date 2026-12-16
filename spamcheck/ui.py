@@ -8,6 +8,7 @@ import textwrap
 from typing import Iterable, Optional, TextIO
 
 from . import __author__, __version__
+from .security import clean_text
 
 WIDTH = 58
 
@@ -67,7 +68,7 @@ def field(
     color: Optional[str] = None,
 ) -> None:
     """Print a wrapped label/value pair that fits a phone screen."""
-    text = f"{label}: {value}"
+    text = f"{label}: {clean_text(value)}"
     for line in textwrap.wrap(
         text, width=WIDTH, subsequent_indent="  ", break_long_words=True
     ) or [text]:
@@ -129,6 +130,15 @@ def print_unverified_note(stream: Optional[TextIO] = None) -> None:
         "wrongdoing; scammers can spoof caller ID.",
         stream=stream,
         color="yellow",
+    )
+
+
+def print_metadata_note(stream: Optional[TextIO] = None) -> None:
+    wrapped(
+        "Area and timezone describe the number's assigned range, not "
+        "the device's current location. SpamCheck cannot track a phone.",
+        stream=stream,
+        color="dim",
     )
 
 

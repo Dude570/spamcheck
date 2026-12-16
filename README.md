@@ -7,7 +7,7 @@
  ___/ / ____/ ___ |/ /  / / /___/ __  / /___/ /___/ /| |
 /____/_/   /_/  |_/_/  /_/\____/_/ /_/_____/\____/_/ |_|
                         by Dude570
-                           v1.0.1
+                           v1.1.0
 ```
 
 SpamCheck is a local-first command-line tool for checking phone numbers
@@ -21,7 +21,8 @@ runtime network calls.
 ## Features
 
 - Offline phone validation with `phonenumbers`
-- Country, number type, and original-carrier lookup
+- Country, number type, original carrier, assigned area, timezone,
+  and VoIP lookup
 - Personal spam list stored as a simple CSV
 - Imports official FTC Do Not Call reported-calls data into SQLite
 - Search across your list and FTC data with one command
@@ -104,6 +105,7 @@ spamcheck [OPTIONS] [NUMBER]
 -h, --help          Show help and examples
 -l, --list          Show saved spam numbers
 --search NUMBER     Check your list and FTC data together
+--info NUMBER       Show carrier, area, and timezone info
 --import-ftc FILE   Add an FTC reported-calls CSV to ftc.db
 --export FILE       Export your spam list as CSV
 --import FILE       Merge a shared spam-list CSV
@@ -126,6 +128,9 @@ spamcheck -l
 
 # Search your list and the FTC database together
 spamcheck --search "+1 202 555 0123"
+
+# Show assigned area, timezone, carrier, and VoIP flag
+spamcheck --info "+1 202 555 0123"
 
 # Import an FTC daily CSV (more files add to the totals)
 spamcheck --import-ftc DNC_Complaint_Numbers_2026-12-09.csv
@@ -151,6 +156,30 @@ be faked, so the number on your screen is not proof of who called.
 
 Colors are used only when output goes to a terminal. Set `NO_COLOR=1`
 to disable them.
+
+## Number info
+
+`spamcheck --info NUMBER` prints the offline metadata for a number:
+
+```text
+NUMBER INFO
+Number: +1 202-555-0123
+National: (202) 555-0123
+E.164: +12025550123
+Country: United States (US)
+Area: Washington D.C.
+Type: Fixed line or mobile
+VoIP: no
+Original carrier: Unknown
+Timezones: America/New_York
+Your list: not saved
+```
+
+`Area` is the region the number was assigned to, and `Timezones` are
+the zones for that range. Neither is the current location of a phone.
+SpamCheck cannot track a device: real-time location requires the
+carrier and legal process, not a number lookup. Toll-free and other
+non-geographic numbers can cover many areas and timezones.
 
 ## Your spam list
 
@@ -229,16 +258,33 @@ SpamCheck keeps two local files:
 ```
 
 Both paths are listed in `.gitignore` so personal data is not committed.
-Exported lists use the same CSV schema and can contain notes, so review
-a file before sharing it.
+Local data files are created with owner-only permissions (`0600`), and a
+data directory created by SpamCheck uses `0700`. Exported lists use the
+same CSV schema and can contain notes, so review a file before sharing
+it.
 
 At runtime, SpamCheck does not make network requests. Downloading FTC
 files and installing dependencies are separate, manual actions.
+
+## Security
+
+- Notes and FTC subjects are stripped of terminal escape sequences and
+  control characters before they are stored or displayed.
+- Notes that start with `=`, `+`, `-`, `@`, or `'` get a leading
+  apostrophe in the list and in exports. Spreadsheets then treat them as
+  text instead of formulas. SpamCheck removes the extra apostrophe when
+  it reads a list back.
+- Imported CSV files must be regular files no larger than 50 MB and no
+  more than 200,000 rows.
+- Malformed UTF-8, broken CSV fields, and unsupported file types produce
+  an error instead of a traceback.
 
 ## Notes and limitations
 
 - Carrier data is the original assignment and may be stale after a
   number is ported.
+- `Area` and `Timezones` come from the number's assigned range; they do
+  not show where the phone currently is.
 - `phonenumbers` metadata is offline and can lag behind number changes.
 - FTC complaint counts reflect unverified consumer reports.
 - This tool does not block calls and is not legal advice.

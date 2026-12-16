@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Iterable, Optional
 
 import phonenumbers
-from phonenumbers import PhoneNumberType, carrier, geocoder
+from phonenumbers import PhoneNumberType, carrier, geocoder, timezone
 
 DEFAULT_REGION = "US"
 
@@ -34,10 +34,14 @@ class PhoneError(ValueError):
 class PhoneInfo:
     e164: str
     international: str
+    national: str
     region: str
     country: str
+    area: str
     number_type: str
     carrier: str
+    timezones: tuple[str, ...]
+    is_voip: bool
 
 
 def parse_phone(raw: str, default_region: str = DEFAULT_REGION):
@@ -105,6 +109,9 @@ def describe_phone(number) -> PhoneInfo:
     international = phonenumbers.format_number(
         number, phonenumbers.PhoneNumberFormat.INTERNATIONAL
     )
+    national = phonenumbers.format_number(
+        number, phonenumbers.PhoneNumberFormat.NATIONAL
+    )
 
     region = phonenumbers.region_code_for_number(number) or "Unknown"
     try:
@@ -115,6 +122,21 @@ def describe_phone(number) -> PhoneInfo:
         country = _region_name(region) or country
     if not country:
         country = region
+
+    # The assigned area of the number, not the device's location. For
+    # toll-free and non-geographic ranges phonenumbers returns nothing,
+    # so fall back to the country name.
+    try:
+        area = geocoder.description_for_number(number, "en").strip()
+    except Exception:
+        area = ""
+    if not area:
+        area = country
+
+    try:
+        timezones = tuple(timezone.time_zones_for_number(number))
+    except Exception:
+        timezones = ()
 
     raw_type = phonenumbers.number_type(number)
     number_type = TYPE_LABELS.get(raw_type)
@@ -133,11 +155,25 @@ def describe_phone(number) -> PhoneInfo:
     return PhoneInfo(
         e164=e164,
         international=international,
+        national=national,
         region=region,
         country=country,
+        area=area,
         number_type=number_type,
         carrier=carrier_name,
+        timezones=timezones,
+        is_voip=raw_type == PhoneNumberType.VOIP,
     )
+
+
+def format_timezones(timezones: Iterable[str]) -> str:
+    """Short, phone-screen-friendly timezone label."""
+    zones = tuple(timezones)
+    if not zones:
+        return "Unknown"
+    if len(zones) <= 3:
+        return ", ".join(zones)
+    return f"Multiple ({len(zones)} zones)"
 
 
 def normalize_e164(raw: str, default_region: str = DEFAULT_REGION) -> str:

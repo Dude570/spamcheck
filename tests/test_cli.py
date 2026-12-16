@@ -66,6 +66,7 @@ class HelpAndListTests(CliTestCase):
             "-l",
             "--list",
             "--search",
+            "--info",
             "--import-ftc",
             "--export",
             "--import",
@@ -172,6 +173,34 @@ class SearchAndSaveTests(CliTestCase):
         self.assertIn("Status: NO REPORTS", out)
         self.assertIn("Your list: not saved", out)
         self.assertIn("FTC complaints: 0 (no imported report)", out)
+        self.assertIn("Area: Washington", out)
+
+    def test_info_shows_metadata_and_does_not_save(self):
+        code, out, _ = self._run(["--info", "+1 202 555 0123"])
+        self.assertEqual(code, 0)
+        self.assertIn("NUMBER INFO", out)
+        self.assertIn("National: (202) 555-0123", out)
+        self.assertIn("E.164: +12025550123", out)
+        self.assertIn("Area: Washington", out)
+        self.assertIn("Type: Fixed line or mobile", out)
+        self.assertIn("VoIP: no", out)
+        self.assertIn("Timezones: America/New_York", out)
+        self.assertIn("Your list: not saved", out)
+        self.assertIn(
+            "cannot track a phone", " ".join(out.split())
+        )
+        self.assertFalse(spam_csv_path().exists())
+
+    def test_info_reports_voip_numbers(self):
+        code, out, _ = self._run(["--info", "+44 560 000 0000"])
+        self.assertEqual(code, 0)
+        self.assertIn("Type: VoIP", out)
+        self.assertIn("VoIP: yes", out)
+
+    def test_info_rejects_invalid_number(self):
+        code, _, err = self._run(["--info", "12345"])
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", err)
 
     def test_interactive_retries_invalid_number(self):
         code, out, err = self._run(

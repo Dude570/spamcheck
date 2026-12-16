@@ -8,6 +8,7 @@ from spamcheck.phone import (
     PhoneError,
     describe_phone,
     e164_of,
+    format_timezones,
     is_truthy,
     normalize_e164,
     parse_phone,
@@ -62,6 +63,34 @@ class PhoneParsingTests(unittest.TestCase):
         self.assertEqual(info.region, "US")
         self.assertEqual(info.country, "United States")
         self.assertEqual(info.number_type, "Toll-free")
+
+    def test_describe_includes_area_and_timezone(self):
+        info = describe_phone(parse_phone("+1 202 555 0123"))
+        self.assertEqual(info.national, "(202) 555-0123")
+        self.assertIn("Washington", info.area)
+        self.assertEqual(info.timezones, ("America/New_York",))
+        self.assertFalse(info.is_voip)
+
+    def test_describe_detects_voip(self):
+        info = describe_phone(parse_phone("+44 560 000 0000"))
+        self.assertEqual(info.number_type, "VoIP")
+        self.assertTrue(info.is_voip)
+
+    def test_describe_non_geographic_timezones(self):
+        info = describe_phone(parse_phone("+1 800 225 5288"))
+        self.assertGreater(len(info.timezones), 3)
+        self.assertEqual(
+            format_timezones(info.timezones),
+            f"Multiple ({len(info.timezones)} zones)",
+        )
+
+    def test_format_timezones_short_list(self):
+        self.assertEqual(format_timezones([]), "Unknown")
+        self.assertEqual(format_timezones(["Europe/London"]), "Europe/London")
+        self.assertEqual(
+            format_timezones(["America/New_York", "America/Chicago"]),
+            "America/New_York, America/Chicago",
+        )
 
     def test_e164_of(self):
         number = parse_phone("+1 415 555 2671")
